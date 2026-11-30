@@ -1,840 +1,1024 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import Lenis from 'lenis';
 import {
-  Terminal, Code2, Server, Database, Cloud, ShieldCheck, Cpu, Layers,
-  Award, CheckCircle2, ChevronRight, Download, Mail, Phone, MapPin,
-  ExternalLink, Copy, Check, Menu, X, ArrowUp, Search, Activity,
-  Sparkles, MessageSquare, User, Globe, Clock, Lock, Layers3, Monitor,
-  HardDrive, FileCode, ArrowRight, Briefcase
+  ArrowUp, ArrowUpRight, Briefcase, Building, Check, Cloud, Copy, Database,
+  GraduationCap, HeartPulse, Layers, LayoutDashboard, Mail, MapPin, Menu,
+  MessageCircle, Monitor, Phone, Server, ShieldCheck, Sparkles, Stethoscope,
+  Users, Wrench, X, ChevronDown, Code, Quote,
 } from 'lucide-react';
+import {
+  profile, summary, values, experience, skillGroups, coreStack, projects, education,
+} from './data/resume';
 
-export default function Portfolio() {
-  const [activeNav, setActiveNav] = useState('home');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [copiedContact, setCopiedContact] = useState(null);
-  const [selectedProjectModal, setSelectedProjectModal] = useState(null);
-  const [activeSkillCategory, setActiveSkillCategory] = useState('all');
-  const [skillSearch, setSkillSearch] = useState('');
-  const [activeProjectFilter, setActiveProjectFilter] = useState('all');
-  const [activeAboutTab, setActiveAboutTab] = useState('bio');
-  const [activeCodeTab, setActiveCodeTab] = useState('dotnet');
-  const [typedText, setTypedText] = useState('');
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [loopNum, setLoopNum] = useState(0);
-  const [typingSpeed, setTypingSpeed] = useState(150);
+const ICONS = {
+  Building, HeartPulse, Stethoscope, Layers, Monitor, Server, Database, Cloud,
+  Wrench, ShieldCheck, LayoutDashboard, Users,
+};
 
-  const roles = [
-    'Senior Full-Stack & .NET Developer',
-    'React.js & Next.js Specialist',
-    'Cloud & Microservices Architect'
-  ];
+const NAV = [
+  { id: 'home', label: 'Home' },
+  { id: 'about', label: 'About' },
+  { id: 'experience', label: 'Experience' },
+  { id: 'skills', label: 'Skills' },
+  { id: 'projects', label: 'Projects' },
+  { id: 'education', label: 'Education' },
+  { id: 'contact', label: 'Contact' },
+];
 
+const reducedMotion = () =>
+  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const finePointer = () =>
+  typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+let lenis = null; // shared smooth-scroll instance
+
+/* ======================= hooks ======================= */
+
+function useSmoothScroll() {
   useEffect(() => {
-    const handleTyping = () => {
-      const i = loopNum % roles.length;
-      const fullText = roles[i];
+    if (reducedMotion()) return undefined;
+    lenis = new Lenis({ lerp: 0.085, smoothWheel: true, anchors: { offset: -90 }, autoRaf: true });
+    return () => { lenis?.destroy(); lenis = null; };
+  }, []);
+}
 
-      if (isDeleting) {
-        setTypedText(fullText.substring(0, typedText.length - 1));
-        setTypingSpeed(50);
-      } else {
-        setTypedText(fullText.substring(0, typedText.length + 1));
-        setTypingSpeed(100);
+function useReveal(enabled) {
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const io = new IntersectionObserver(
+      (entries) => entries.forEach((e) => {
+        if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+      }),
+      { threshold: 0.12, rootMargin: '0px 0px -60px 0px' },
+    );
+    const observe = () => document.querySelectorAll('.reveal:not(.in), .stagger:not(.in)').forEach((el) => io.observe(el));
+    observe();
+    // pick up elements added later (e.g. after filtering)
+    const mo = new MutationObserver(observe);
+    mo.observe(document.getElementById('root'), { childList: true, subtree: true });
+    return () => { io.disconnect(); mo.disconnect(); };
+  }, [enabled]);
+}
+
+function useScrollSpy(ids) {
+  const [active, setActive] = useState(ids[0]);
+  useEffect(() => {
+    const io = new IntersectionObserver(
+      (entries) => entries.forEach((e) => e.isIntersecting && setActive(e.target.id)),
+      { rootMargin: '-45% 0px -50% 0px' },
+    );
+    ids.forEach((id) => { const el = document.getElementById(id); if (el) io.observe(el); });
+    return () => io.disconnect();
+  }, [ids]);
+  return active;
+}
+
+function useTyping(words, start) {
+  const [text, setText] = useState('');
+  const [i, setI] = useState(0);
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => {
+    if (!start) return undefined;
+    const full = words[i % words.length];
+    let delay = deleting ? 35 : 75;
+    if (!deleting && text === full) delay = 1900;
+    const t = setTimeout(() => {
+      if (!deleting && text === full) setDeleting(true);
+      else if (deleting && text === '') { setDeleting(false); setI((n) => n + 1); }
+      else setText(full.slice(0, text.length + (deleting ? -1 : 1)));
+    }, delay);
+    return () => clearTimeout(t);
+  }, [text, deleting, i, words, start]);
+  return text;
+}
+
+/**
+ * One pointer handler for every hover effect on the page:
+ *  - .glass-shine   light that follows the cursor
+ *  - .btn-*         liquid bubble grows from the cursor position
+ *  - [data-magnetic] element leans toward the cursor
+ *  - .tilt          3D tilt
+ */
+function usePointerFX() {
+  useEffect(() => {
+    if (!finePointer() || reducedMotion()) return undefined;
+    let magnet = null;
+    let tilt = null;
+
+    const reset = (el, props) => props.forEach((p) => el.style.removeProperty(p));
+
+    const onMove = (e) => {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+
+      const shine = t.closest('.glass-shine');
+      if (shine) {
+        const r = shine.getBoundingClientRect();
+        shine.style.setProperty('--mx', `${e.clientX - r.left}px`);
+        shine.style.setProperty('--my', `${e.clientY - r.top}px`);
       }
 
-      if (!isDeleting && typedText === fullText) {
-        setTimeout(() => setIsDeleting(true), 2000);
-      } else if (isDeleting && typedText === '') {
-        setIsDeleting(false);
-        setLoopNum(loopNum + 1);
-        setTypingSpeed(150);
+      const btn = t.closest('.btn-liquid, .btn-glass');
+      if (btn) {
+        const r = btn.getBoundingClientRect();
+        btn.style.setProperty('--bx', `${e.clientX - r.left}px`);
+        btn.style.setProperty('--by', `${e.clientY - r.top}px`);
+      }
+
+      const m = t.closest('[data-magnetic]');
+      if (magnet && magnet !== m) reset(magnet, ['--tx', '--ty']);
+      magnet = m;
+      if (m) {
+        const r = m.getBoundingClientRect();
+        const x = e.clientX - (r.left + r.width / 2);
+        const y = e.clientY - (r.top + r.height / 2);
+        m.style.setProperty('--tx', `${x * 0.28}px`);
+        m.style.setProperty('--ty', `${y * 0.38}px`);
+      }
+
+      const tl = t.closest('.tilt');
+      if (tilt && tilt !== tl) reset(tilt, ['--rx', '--ry']);
+      tilt = tl;
+      if (tl) {
+        const r = tl.getBoundingClientRect();
+        const px = (e.clientX - r.left) / r.width - 0.5;
+        const py = (e.clientY - r.top) / r.height - 0.5;
+        tl.style.setProperty('--rx', `${(-py * 7).toFixed(2)}deg`);
+        tl.style.setProperty('--ry', `${(px * 9).toFixed(2)}deg`);
       }
     };
+    const onLeaveDoc = () => {
+      if (magnet) reset(magnet, ['--tx', '--ty']);
+      if (tilt) reset(tilt, ['--rx', '--ry']);
+      magnet = null; tilt = null;
+    };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    document.addEventListener('pointerleave', onLeaveDoc);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerleave', onLeaveDoc);
+    };
+  }, []);
+}
 
-    const timer = setTimeout(handleTyping, typingSpeed);
-    return () => clearTimeout(timer);
-  }, [typedText, isDeleting, loopNum, typingSpeed]);
+/* ======================= global FX ======================= */
 
-  const copyToClipboard = (text, type) => {
-    navigator.clipboard.writeText(text);
-    setCopiedContact(type);
-    setTimeout(() => setCopiedContact(null), 2500);
-  };
+function Preloader({ done }) {
+  return (
+    <div className={`preloader ${done ? 'done' : ''}`} aria-hidden="true">
+      <div className="text-center">
+        <div className="preloader-text" data-text="SB">SB</div>
+        <p className="mt-4 text-xs uppercase tracking-[0.4em] text-slate-400">Shahzadee Bano</p>
+      </div>
+    </div>
+  );
+}
 
-  const skillsData = [
-    { name: 'C# & ASP.NET Core', category: 'backend', level: 'Expert', desc: 'Enterprise Web APIs, Entity Framework Core, LINQ, SignalR' },
-    { name: 'Node.js & Express.js', category: 'backend', level: 'Expert', desc: 'RESTful APIs, middleware, microservices architecture' },
-    { name: 'React.js & Next.js', category: 'frontend', level: 'Expert', desc: 'SSR, SSG, ISR, App Router, Redux Toolkit, Tailwind CSS' },
-    { name: 'TypeScript & ES6+', category: 'frontend', level: 'Expert', desc: 'Strict typing, modern JavaScript, custom hooks' },
-    { name: 'SQL Server & PostgreSQL', category: 'database', level: 'Expert', desc: 'Relational modeling, stored procedures, query optimization' },
-    { name: 'MongoDB & Mongoose', category: 'database', level: 'Advanced', desc: 'Aggregation pipelines, schema design, NoSQL databases' },
-    { name: 'AWS Cloud (EC2, S3, RDS)', category: 'cloud', level: 'Advanced', desc: 'Cloud deployment, IAM access management, CloudWatch' },
-    { name: 'Docker & Kubernetes', category: 'devops', level: 'Intermediate', desc: 'Containerization, CI/CD pipelines, environment parity' },
-    { name: 'Security & JWT Auth', category: 'security', level: 'Expert', desc: 'OAuth 2.0, RBAC, input sanitization, API security' }
-  ];
+function LiquidCursor() {
+  const dot = useRef(null);
+  const blob = useRef(null);
+  useEffect(() => {
+    if (!finePointer() || reducedMotion()) return undefined;
+    let mx = -100, my = -100, bx = -100, by = -100, raf;
+    const move = (e) => {
+      mx = e.clientX; my = e.clientY;
+      dot.current.style.transform = `translate3d(${mx}px, ${my}px, 0)`;
+      blob.current.classList.remove('cursor-hidden');
+    };
+    const over = (e) => {
+      const hit = e.target instanceof Element && e.target.closest('a, button, [data-cursor]');
+      blob.current.classList.toggle('is-hover', !!hit);
+    };
+    const down = () => blob.current.classList.add('is-down');
+    const up = () => blob.current.classList.remove('is-down');
+    const out = () => blob.current.classList.add('cursor-hidden');
+    const loop = () => {
+      bx += (mx - bx) * 0.16;
+      by += (my - by) * 0.16;
+      const vx = mx - bx, vy = my - by;
+      const speed = Math.min(Math.hypot(vx, vy) / 120, 0.45);
+      const angle = Math.atan2(vy, vx) * (180 / Math.PI);
+      // stretch the blob in the direction of travel — feels like a droplet
+      blob.current.style.transform = `translate3d(${bx}px, ${by}px, 0) rotate(${angle}deg) scale(${1 + speed}, ${1 - speed * 0.6})`;
+      raf = requestAnimationFrame(loop);
+    };
+    loop();
+    window.addEventListener('pointermove', move, { passive: true });
+    window.addEventListener('pointerover', over, { passive: true });
+    window.addEventListener('pointerdown', down);
+    window.addEventListener('pointerup', up);
+    document.addEventListener('pointerleave', out);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerover', over);
+      window.removeEventListener('pointerdown', down);
+      window.removeEventListener('pointerup', up);
+      document.removeEventListener('pointerleave', out);
+    };
+  }, []);
+  return (
+    <>
+      <div ref={blob} className="cursor-blob cursor-hidden" aria-hidden="true" />
+      <div ref={dot} className="cursor-dot" aria-hidden="true" />
+    </>
+  );
+}
 
-  const filteredSkills = skillsData.filter(skill => {
-    const matchesCat = activeSkillCategory === 'all' || skill.category === activeSkillCategory;
-    const matchesSearch = skill.name.toLowerCase().includes(skillSearch.toLowerCase()) ||
-                          skill.desc.toLowerCase().includes(skillSearch.toLowerCase());
-    return matchesCat && matchesSearch;
-  });
+function ScrollProgress() {
+  const ref = useRef(null);
+  useEffect(() => {
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const h = document.documentElement.scrollHeight - window.innerHeight;
+      ref.current.style.transform = `scaleX(${h > 0 ? window.scrollY / h : 0})`;
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(update); };
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+  return <div ref={ref} className="scroll-progress" aria-hidden="true" />;
+}
 
-  const projectsData = [
-    {
-      id: 'enterprise-platform',
-      title: 'Enterprise Business Management Platform',
-      category: 'dotnet',
-      summary: 'High-throughput enterprise management platform built with ASP.NET Core, Next.js, and SQL Server.',
-      tech: ['.NET Core', 'C#', 'Next.js', 'React.js', 'SQL Server', 'PostgreSQL', 'AWS', 'Docker'],
-      impact: 'Architected high-throughput backend Web APIs and reduced query latency with optimized EF Core LINQ queries.',
-      description: 'An enterprise-grade platform engineered to handle complex business workflows, multi-tenant approvals, real-time dashboard analytics, and automated audit logging.',
-      architecture: [
-        'Architected high-throughput backend Web APIs using ASP.NET Core and C#, implementing Repository and Unit of Work design patterns.',
-        'Designed complex relational schemas in SQL Server and PostgreSQL using Entity Framework Core.',
-        'Built intuitive executive dashboards and real-time approval interfaces using Next.js (SSR) and Tailwind CSS.',
-        'Managed containerized application deployment via Docker on AWS EC2 with automated database backups on AWS RDS.'
-      ]
-    },
-    {
-      id: 'healthcare-platform',
-      title: 'Cloud-Based Healthcare Management Platform',
-      category: 'fullstack',
-      summary: 'Secure healthcare portal connecting patients, physicians, and administrative staff with real-time alerts.',
-      tech: ['Node.js', 'Express.js', 'ASP.NET Core', 'SignalR', 'React.js', 'MongoDB', 'AWS S3'],
-      impact: 'Processed electronic medical records and appointment scheduling with real-time SignalR push notifications.',
-      description: 'A modular healthcare platform providing electronic medical records (EMR), patient onboarding, automated billing, and secure role-based access control.',
-      architecture: [
-        'Developed microservices for EMR, patient onboarding, appointment scheduling, and automated billing.',
-        'Integrated SignalR hubs to send instant push notifications and critical alerts to staff dashboards in real time.',
-        'Constructed flexible data structures using MySQL for transactional data and MongoDB with Mongoose ODM for unstructured records.',
-        'Configured encrypted document storage using AWS S3 alongside IAM access management and CloudWatch.'
-      ]
-    },
-    {
-      id: 'hospital-system',
-      title: 'Hospital Operations & Vaccination Management System',
-      category: 'dotnet',
-      summary: 'Comprehensive hospital operations platform with patient tracking, queue monitoring, and vaccination tracking.',
-      tech: ['C#', 'ASP.NET MVC', 'Node.js', 'Next.js', 'React.js', 'SQL Server', 'PostgreSQL'],
-      impact: 'Optimized database search performance across SQL Server and PostgreSQL, reducing query latency by over 40%.',
-      description: 'An all-in-one hospital management suite designed for patient tracking, pharmacy inventory, queue monitoring, and vaccine inventory management.',
-      architecture: [
-        'Built core patient tracking, pharmacy inventory, patient queue monitoring, and vaccine inventory modules using C# and ASP.NET.',
-        'Engineered secure Web APIs for generating dynamic digital vaccination certificates and verification QR codes.',
-        'Implemented strict data security and input sanitization layers to guarantee compliance with healthcare privacy regulations.'
-      ]
-    }
-  ];
+/* ======================= small pieces ======================= */
 
-  const filteredProjects = projectsData.filter(proj => {
-    if (activeProjectFilter === 'all') return true;
-    return proj.category === activeProjectFilter;
-  });
+function LiquidButton({ variant = 'liquid', className = '', children, ...props }) {
+  const cls = variant === 'liquid' ? 'btn-liquid' : 'glass btn-glass';
+  return (
+    <a data-magnetic className={`${cls} ${className}`} {...props}>
+      <span className="liquid-fill" aria-hidden="true" />
+      <span className="inline-flex items-center gap-2">{children}</span>
+    </a>
+  );
+}
+
+function SectionHeading({ eyebrow, title, children }) {
+  return (
+    <div className="reveal mx-auto mb-14 max-w-2xl text-center">
+      <span className="eyebrow"><Sparkles className="h-3.5 w-3.5" />{eyebrow}</span>
+      <h2 className="mt-4 text-3xl font-extrabold tracking-tight text-white sm:text-5xl">
+        <span className="line-mask"><span>{title}</span></span>
+      </h2>
+      {children && <p className="mt-4 text-base leading-relaxed text-[color:var(--muted)]">{children}</p>}
+    </div>
+  );
+}
+
+function CountUp({ to, suffix = '' }) {
+  const ref = useRef(null);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (reducedMotion()) { setN(to); return undefined; }
+    let raf;
+    const io = new IntersectionObserver(([e]) => {
+      if (!e.isIntersecting) return;
+      io.disconnect();
+      const t0 = performance.now();
+      const dur = 1400;
+      const tick = (t) => {
+        const p = Math.min((t - t0) / dur, 1);
+        setN(Math.round(to * (1 - Math.pow(1 - p, 4))));
+        if (p < 1) raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+    }, { threshold: 0.6 });
+    io.observe(ref.current);
+    return () => { io.disconnect(); cancelAnimationFrame(raf); };
+  }, [to]);
+  return <span ref={ref}>{n}{suffix}</span>;
+}
+
+function CopyButton({ value, label }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        navigator.clipboard?.writeText(value).catch(() => {});
+        setDone(true);
+        setTimeout(() => setDone(false), 2000);
+      }}
+      className="rounded-full p-2 text-slate-300 transition duration-300 hover:scale-110 hover:bg-white/10 hover:text-white"
+      aria-label={`Copy ${label}`}
+      title={`Copy ${label}`}
+    >
+      {done ? <Check className="h-4 w-4 text-emerald-300" /> : <Copy className="h-4 w-4" />}
+    </button>
+  );
+}
+
+function Wave({ flip = false }) {
+  const d = 'M0 40 C 240 80 480 0 720 40 S 1200 80 1440 40 S 1920 0 2160 40 S 2640 80 2880 40 V80 H0Z';
+  return (
+    <div className="wave" style={flip ? { transform: 'scaleY(-1)' } : undefined} aria-hidden="true">
+      <svg className="w1" viewBox="0 0 2880 80" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="wave-stroke" x1="0" x2="1">
+            <stop offset="0" stopColor="#a78bfa" stopOpacity="0.5" />
+            <stop offset="0.5" stopColor="#f472b6" stopOpacity="0.5" />
+            <stop offset="1" stopColor="#67e8f9" stopOpacity="0.5" />
+          </linearGradient>
+        </defs>
+        <path d={d} fill="rgba(255,255,255,0.025)" stroke="url(#wave-stroke)" strokeWidth="1.5" />
+      </svg>
+      <svg className="w2" viewBox="0 0 2880 80" preserveAspectRatio="none" style={{ top: 14 }}>
+        <path d={d} fill="rgba(167,139,250,0.035)" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
+      </svg>
+    </div>
+  );
+}
+
+/* Gooey, wobbling liquid metaballs for the hero */
+function LiquidBlob() {
+  return (
+    <div className="goo-wrap" data-cursor>
+      <svg viewBox="0 0 400 400" aria-hidden="true">
+        <defs>
+          <linearGradient id="goo-fill" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="#8b5cf6" />
+            <stop offset="0.5" stopColor="#ec4899" />
+            <stop offset="1" stopColor="#22d3ee" />
+            <animateTransform attributeName="gradientTransform" type="rotate" values="0 .5 .5;360 .5 .5" dur="18s" repeatCount="indefinite" />
+          </linearGradient>
+          <radialGradient id="goo-shade" cx="0.35" cy="0.3" r="0.8">
+            <stop offset="0" stopColor="#fff" stopOpacity="0.35" />
+            <stop offset="0.5" stopColor="#fff" stopOpacity="0" />
+            <stop offset="1" stopColor="#000" stopOpacity="0.35" />
+          </radialGradient>
+          <filter id="goo" x="-40%" y="-40%" width="180%" height="180%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.011" numOctaves="2" seed="4" result="noise">
+              <animate attributeName="baseFrequency" dur="14s" values="0.009;0.016;0.009" repeatCount="indefinite" />
+            </feTurbulence>
+            <feDisplacementMap in="SourceGraphic" in2="noise" scale="30" xChannelSelector="R" yChannelSelector="G" result="wobble" />
+            <feGaussianBlur in="wobble" stdDeviation="12" result="blur" />
+            <feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -10" />
+          </filter>
+        </defs>
+        <g filter="url(#goo)">
+          <circle className="goo-core" cx="200" cy="200" r="112" fill="url(#goo-fill)" />
+          <circle className="goo-drop goo-a" cx="250" cy="170" r="46" fill="url(#goo-fill)" />
+          <circle className="goo-drop goo-b" cx="160" cy="240" r="40" fill="url(#goo-fill)" />
+          <circle className="goo-drop goo-c" cx="220" cy="250" r="30" fill="url(#goo-fill)" />
+          <circle className="goo-drop goo-d" cx="170" cy="160" r="34" fill="url(#goo-fill)" />
+          <circle className="goo-core" cx="200" cy="200" r="112" fill="url(#goo-shade)" />
+        </g>
+      </svg>
+      <div className="goo-gloss" />
+    </div>
+  );
+}
+
+/* ======================= sections ======================= */
+
+function Navbar() {
+  const active = useScrollSpy(NAV.map((n) => n.id));
+  const [open, setOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const listRef = useRef(null);
+  const [ind, setInd] = useState({ left: 0, width: 0, visible: false });
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 20);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = listRef.current?.querySelector(`[data-id="${active}"]`);
+      if (!el) { setInd((s) => ({ ...s, visible: false })); return; }
+      setInd({ left: el.offsetLeft, width: el.offsetWidth, visible: true });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [active]);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-teal-500 selection:text-white relative overflow-hidden">
-      {/* Background Glow Orbs */}
-      <div className="absolute top-0 left-1/4 w-96 h-96 bg-teal-500/10 rounded-full blur-[120px] pointer-events-none"></div>
-      <div className="absolute top-1/3 right-10 w-[500px] h-[500px] bg-indigo-600/10 rounded-full blur-[150px] pointer-events-none"></div>
-      <div className="absolute bottom-1/4 left-10 w-[450px] h-[450px] bg-cyan-500/10 rounded-full blur-[140px] pointer-events-none"></div>
+    <header className="fixed inset-x-0 top-0 z-50 px-4 pt-4">
+      <nav className={`glass mx-auto flex max-w-6xl items-center justify-between rounded-full px-3 py-2 transition-all duration-700 ${scrolled ? 'shadow-2xl !bg-[rgba(14,12,36,0.55)]' : ''}`}>
+        <a href="#home" className="flex items-center gap-2.5 pl-1" data-magnetic>
+          <span className="orb grid h-9 w-9 place-items-center text-sm font-extrabold text-white">SB</span>
+          <span className="hidden text-sm font-bold tracking-tight text-white sm:block">{profile.name}</span>
+        </a>
 
-      {/* Header / Navbar */}
-      <header className="fixed top-0 left-0 right-0 z-50 px-4 sm:px-8 py-4">
-        <nav className="max-w-7xl mx-auto glass-panel rounded-2xl px-6 py-3 flex items-center justify-between shadow-2xl shadow-slate-950/40">
-          <a href="#home" className="flex items-center gap-3 group">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-teal-500 to-indigo-600 flex items-center justify-center font-bold text-lg text-white shadow-lg shadow-teal-500/20 group-hover:scale-105 transition-transform">
-              SB
-            </div>
-            <div>
-              <span className="font-extrabold text-lg tracking-tight bg-gradient-to-r from-white via-slate-200 to-teal-300 bg-clip-text text-transparent">
-                Shahzadee Bano
-              </span>
-              <span className="block text-xs font-mono text-teal-400">Senior Full-Stack & .NET Developer</span>
-            </div>
-          </a>
-
-          <div className="hidden lg:flex items-center gap-1 bg-slate-900/60 p-1.5 rounded-full border border-slate-800">
-            {['home', 'about', 'skills', 'experience', 'projects', 'architecture', 'code', 'contact'].map((item) => (
+        <ul ref={listRef} className="relative hidden items-center gap-1 lg:flex">
+          <span
+            className="nav-indicator"
+            style={{ left: ind.left, width: ind.width, opacity: ind.visible ? 1 : 0 }}
+            aria-hidden="true"
+          />
+          {NAV.slice(1).map((n) => (
+            <li key={n.id} className="relative">
               <a
-                key={item}
-                href={`#${item}`}
-                onClick={() => setActiveNav(item)}
-                className={`px-4 py-2 rounded-full text-xs font-medium tracking-wide transition-all capitalize ${
-                  activeNav === item
-                    ? 'bg-gradient-to-r from-teal-500 to-indigo-600 text-white shadow-md shadow-teal-500/20'
-                    : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-                }`}
+                data-id={n.id}
+                href={`#${n.id}`}
+                className={`relative block rounded-full px-3.5 py-2 text-sm font-medium transition-colors duration-300 ${active === n.id ? 'text-white' : 'text-slate-300 hover:text-white'}`}
               >
-                {item}
+                {n.label}
               </a>
-            ))}
-          </div>
+            </li>
+          ))}
+        </ul>
 
-          <div className="hidden sm:flex items-center gap-3">
-            <a
-              href="#contact"
-              className="px-5 py-2.5 rounded-xl bg-teal-500/10 border border-teal-500/30 text-teal-300 font-semibold text-xs tracking-wide hover:bg-teal-500/20 hover:border-teal-500/50 transition-all flex items-center gap-2 shadow-lg shadow-teal-500/10"
-            >
-              <Mail className="w-3.5 h-3.5" />
-              <span>Hire Me</span>
-            </a>
-          </div>
-
+        <div className="flex items-center gap-2">
+          <LiquidButton href={`mailto:${profile.email}`} className="hidden !px-5 !py-2.5 sm:inline-flex">
+            Hire me <ArrowUpRight className="h-4 w-4" />
+          </LiquidButton>
           <button
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white"
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            className="rounded-full p-2.5 text-white transition hover:bg-white/10 lg:hidden"
+            aria-label="Toggle menu"
+            aria-expanded={open}
           >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
-        </nav>
+        </div>
+      </nav>
 
-        {mobileMenuOpen && (
-          <div className="max-w-7xl mx-auto mt-2 glass-panel rounded-2xl p-6 lg:hidden flex flex-col gap-3 shadow-2xl bg-slate-900/95 border border-slate-800">
-            {['home', 'about', 'skills', 'experience', 'projects', 'architecture', 'code', 'contact'].map((item) => (
-              <a
-                key={item}
-                href={`#${item}`}
-                onClick={() => { setActiveNav(item); setMobileMenuOpen(false); }}
-                className="px-4 py-3 rounded-xl text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-800/60 transition-colors capitalize flex items-center justify-between"
-              >
-                <span>{item}</span>
-                <ChevronRight className="w-4 h-4 text-teal-400" />
-              </a>
-            ))}
-          </div>
-        )}
-      </header>
+      {open && (
+        <div className="menu-in glass mx-auto mt-3 max-w-6xl rounded-3xl !bg-[rgba(14,12,36,0.7)] p-3 lg:hidden">
+          {NAV.map((n, i) => (
+            <a
+              key={n.id}
+              href={`#${n.id}`}
+              onClick={() => setOpen(false)}
+              style={{ animationDelay: `${i * 40}ms` }}
+              className={`menu-in block rounded-2xl px-4 py-3 text-sm font-medium ${active === n.id ? 'bg-white/10 text-white' : 'text-slate-300'}`}
+            >
+              {n.label}
+            </a>
+          ))}
+        </div>
+      )}
+    </header>
+  );
+}
 
-      {/* Main Container */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-8 pt-32 pb-20">
+function Hero({ ready }) {
+  const typed = useTyping(profile.roles, ready);
+  return (
+    <section id="home" className="relative flex min-h-screen items-center pt-28 pb-16">
+      <div className="mx-auto grid w-full max-w-6xl items-center gap-14 px-4 sm:px-6 lg:grid-cols-[1.25fr_1fr]">
+        <div className="stagger">
+          <span className="pill" style={{ '--i': 0 }}>
+            <span className="pulse-dot h-2 w-2 rounded-full bg-emerald-400" />
+            Senior MERN Stack Developer at SoftVolta
+          </span>
 
-        {/* HERO SECTION */}
-        <section id="home" className="min-h-[85vh] flex flex-col justify-center items-center text-center relative py-12">
-          <div className="absolute inset-0 flex items-center justify-center -z-10 opacity-20">
-            <div className="w-[600px] h-[600px] bg-gradient-to-tr from-teal-500/30 to-indigo-600/30 rounded-full blur-[100px]"></div>
-          </div>
-
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full glass-card border border-teal-500/30 text-teal-300 text-xs font-mono mb-6 shadow-lg shadow-teal-500/5 animate-bounce">
-            <Sparkles className="w-3.5 h-3.5 text-teal-400" />
-            <span>4+ Years Professional Full-Stack Experience</span>
-          </div>
-
-          <h1 className="text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight max-w-4xl leading-[1.1] mb-6">
-            Architecting <span className="bg-gradient-to-r from-teal-400 via-cyan-300 to-indigo-400 bg-clip-text text-transparent">Enterprise Software</span> & Cloud Solutions
+          <h1 className="mt-6 text-4xl font-extrabold leading-[1.05] tracking-tight text-white sm:text-6xl lg:text-7xl" style={{ '--i': 1 }}>
+            <span className="line-mask" style={{ '--i': 1 }}><span>Hi, I&apos;m <span className="text-liquid">{profile.firstName}</span></span></span>
+            <span className="line-mask" style={{ '--i': 2 }}><span className="text-white/90">Bano.</span></span>
           </h1>
 
-          <p className="text-lg sm:text-xl font-mono text-teal-300/90 h-12 mb-6 flex items-center justify-center">
-            &gt; {typedText}<span className="animate-pulse">_</span>
+          <p className="mt-5 h-8 font-mono text-lg text-pink-200 sm:text-xl" style={{ '--i': 2 }}>
+            {typed}<span className="caret" />
           </p>
 
-          <p className="text-base sm:text-lg text-slate-400 max-w-2xl mb-10 leading-relaxed font-normal">
-            Senior Full-Stack Developer specializing in <strong className="text-white font-semibold">Node.js, React.js, Next.js, ASP.NET Core, C#, and SQL Server</strong>. Building secure, high-performance web applications and cloud architectures.
+          <p className="mt-5 max-w-xl text-base leading-relaxed text-[color:var(--muted)] sm:text-lg" style={{ '--i': 3 }}>
+            I build, maintain and support scalable web applications — from responsive React.js and
+            Next.js interfaces to secure Node.js and Express.js APIs backed by MongoDB, deployed on AWS.
+            <span className="text-white"> 4+ years</span> of full-stack experience, and I still care about every pixel and every query.
           </p>
 
-          <div className="flex flex-wrap items-center justify-center gap-4 mb-16">
-            <a
-              href="#projects"
-              className="px-8 py-4 rounded-2xl bg-gradient-to-r from-teal-500 to-indigo-600 text-white font-bold text-sm tracking-wide shadow-xl shadow-teal-500/25 hover:scale-105 transition-all flex items-center gap-3"
-            >
-              <span>Explore Featured Projects</span>
-              <ArrowRight className="w-4 h-4" />
-            </a>
-            <a
-              href="#contact"
-              className="px-8 py-4 rounded-2xl glass-card text-slate-200 font-bold text-sm tracking-wide hover:bg-slate-800/80 hover:text-white transition-all border border-slate-700/80 flex items-center gap-3"
-            >
-              <Mail className="w-4 h-4 text-teal-400" />
-              <span>Get In Touch</span>
-            </a>
+          <div className="mt-8 flex flex-wrap gap-3" style={{ '--i': 4 }}>
+            <LiquidButton href="#projects">View my work <ArrowUpRight className="h-4 w-4" /></LiquidButton>
+            <LiquidButton href="#contact" variant="glass">Let&apos;s talk <MessageCircle className="h-4 w-4" /></LiquidButton>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 w-full max-w-4xl">
-            {[
-              { label: 'Experience', value: '4+ Years' },
-              { label: 'Current Role', value: 'Senior Full-Stack' },
-              { label: 'Specialty', value: '.NET & MERN' },
-              { label: 'Location', value: 'Islamabad, PK' }
-            ].map((stat, idx) => (
-              <div key={idx} className="glass-card p-5 rounded-2xl text-center border border-slate-800/80 shadow-lg">
-                <div className="text-xl sm:text-2xl font-extrabold text-white mb-1 font-mono">{stat.value}</div>
-                <div className="text-xs text-slate-400 uppercase tracking-wider">{stat.label}</div>
-              </div>
-            ))}
+          <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-300" style={{ '--i': 5 }}>
+            <span className="flex items-center gap-2"><MapPin className="h-4 w-4 text-cyan-300" />{profile.location}</span>
+            <a href={`mailto:${profile.email}`} className="flex items-center gap-2 transition hover:text-white"><Mail className="h-4 w-4 text-pink-300" />{profile.email}</a>
           </div>
-        </section>
+        </div>
 
-        {/* ABOUT ME SECTION */}
-        <section id="about" className="py-20">
-          <div className="text-center max-w-3xl mx-auto mb-16">
-            <h2 className="text-xs font-mono uppercase tracking-widest text-teal-400 mb-3">Professional Background</h2>
-            <h3 className="text-3xl sm:text-4xl font-extrabold tracking-tight">Engineering Philosophy & Story</h3>
-          </div>
+        <div className="reveal relative mx-auto w-full max-w-md" style={{ transitionDelay: '250ms' }}>
+          <div className="mx-auto w-[92%]"><LiquidBlob /></div>
 
-          <div className="glass-card rounded-3xl p-8 sm:p-12 border border-slate-800 shadow-2xl max-w-5xl mx-auto">
-            <div className="flex flex-wrap gap-3 mb-8 justify-center sm:justify-start">
-              {[
-                { id: 'bio', label: 'Biography', icon: User },
-                { id: 'stack', label: 'Core Expertise', icon: Code2 },
-                { id: 'education', label: 'Education', icon: Award }
-              ].map((tab) => {
-                const Icon = tab.icon;
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => setActiveAboutTab(tab.id)}
-                    className={`px-5 py-2.5 rounded-xl text-xs font-semibold tracking-wide transition-all flex items-center gap-2 ${
-                      activeAboutTab === tab.id
-                        ? 'bg-teal-500 text-slate-950 shadow-lg shadow-teal-500/20'
-                        : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
+          <div className="float-a absolute -left-2 top-6 sm:-left-6">
+            <div className="glass rounded-2xl px-4 py-3">
+              <p className="text-[11px] uppercase tracking-widest text-slate-300">Experience</p>
+              <p className="text-2xl font-extrabold text-white"><CountUp to={4} suffix="+ yrs" /></p>
             </div>
-
-            {activeAboutTab === 'bio' && (
-              <div className="space-y-6 text-slate-300 text-base sm:text-lg leading-relaxed">
-                <p>
-                  I am <strong className="text-white font-semibold">Shahzadee Bano</strong>, a <strong className="text-teal-400 font-semibold">Senior Full-Stack Developer</strong> with over 4+ years of professional experience designing, developing, and maintaining scalable web applications, RESTful APIs, and enterprise-grade software.
-                </p>
-                <p>
-                  Strong expertise in building responsive front-end applications with <strong className="text-indigo-400">React.js, Next.js, and TypeScript</strong>, alongside secure backend architectures using <strong className="text-teal-400">Node.js, Express.js, ASP.NET Core, and C#</strong> across healthcare, hospital management, and enterprise domains.
-                </p>
-                <p>
-                  Proficient in JWT authentication, role-based access control (RBAC), real-time applications with SignalR, Docker containerization, AWS deployment, and Agile methodologies.
-                </p>
-              </div>
-            )}
-
-            {activeAboutTab === 'stack' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                {[
-                  { title: 'Frontend Development', desc: 'React.js, Next.js (App & Pages Router, SSR, SSG), TypeScript, Tailwind CSS, Redux Toolkit, Zustand' },
-                  { title: 'Back-End Development', desc: 'Node.js, Express.js, ASP.NET Core, C#, Python, RESTful APIs, GraphQL, SignalR, Microservices' },
-                  { title: 'Databases & ORM', desc: 'SQL Server, PostgreSQL, MySQL, MongoDB, Entity Framework Core, Mongoose ODM, LINQ' },
-                  { title: 'Cloud & DevOps', desc: 'AWS (EC2, S3, RDS, IAM, CloudWatch), Docker, Kubernetes, CI/CD Pipelines, Git, GitHub' },
-                  { title: 'Security & Auth', desc: 'JWT Authentication, OAuth 2.0, Role-Based Access Control (RBAC), API Security' },
-                  { title: 'Methodologies', desc: 'Clean Architecture, Code Reviews, Core Web Vitals, Lighthouse Audits, Agile / Scrum' }
-                ].map((item, idx) => (
-                  <div key={idx} className="bg-slate-900/60 p-6 rounded-2xl border border-slate-800">
-                    <h4 className="text-teal-300 font-bold text-sm mb-2">{item.title}</h4>
-                    <p className="text-slate-400 text-xs leading-relaxed">{item.desc}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {activeAboutTab === 'education' && (
-              <div className="space-y-6">
-                <div className="bg-slate-900/60 p-6 rounded-2xl border border-slate-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                  <div>
-                    <h4 className="text-lg font-bold text-white mb-1">BS in Software Engineering</h4>
-                    <p className="text-teal-400 text-sm font-medium">Gomal University, Dera Ismail Khan</p>
-                  </div>
-                  <div className="px-4 py-1.5 rounded-full bg-teal-500/10 border border-teal-500/30 text-teal-300 font-mono text-xs">
-                    Graduated: 2022
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* TECHNICAL SKILLS SECTION */}
-        <section id="skills" className="py-20">
-          <div className="text-center max-w-3xl mx-auto mb-12">
-            <h2 className="text-xs font-mono uppercase tracking-widest text-teal-400 mb-3">Technical Competencies</h2>
-            <h3 className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-4">Enterprise Technology Stack</h3>
-            <p className="text-slate-400 text-sm">Explore my proficiency across frontend, backend, databases, and cloud infrastructure.</p>
           </div>
 
-          <div className="max-w-4xl mx-auto mb-10 flex flex-col sm:flex-row gap-4 items-center justify-between">
-            <div className="flex flex-wrap gap-2 justify-center">
-              {[
-                { id: 'all', label: 'All Skills' },
-                { id: 'backend', label: 'Backend' },
-                { id: 'frontend', label: 'Frontend' },
-                { id: 'database', label: 'Databases' },
-                { id: 'cloud', label: 'Cloud & DevOps' },
-                { id: 'security', label: 'Security' }
-              ].map(cat => (
-                <button
-                  key={cat.id}
-                  onClick={() => setActiveSkillCategory(cat.id)}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                    activeSkillCategory === cat.id
-                      ? 'bg-teal-500 text-slate-950 shadow-lg shadow-teal-500/20'
-                      : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800'
-                  }`}
-                >
-                  {cat.label}
-                </button>
+          <div className="float-b absolute -right-2 top-1/2 sm:-right-4">
+            <div className="glass rounded-2xl px-4 py-3">
+              <p className="text-[11px] uppercase tracking-widest text-slate-300">Stack</p>
+              <p className="text-lg font-bold text-white">MERN + Next.js</p>
+            </div>
+          </div>
+
+          <div className="float-c absolute bottom-2 left-6">
+            <div className="glass flex items-center gap-3 rounded-2xl px-4 py-3">
+              <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/10"><Cloud className="h-5 w-5 text-cyan-200" /></span>
+              <div>
+                <p className="text-[11px] uppercase tracking-widest text-slate-300">Cloud</p>
+                <p className="text-sm font-bold text-white">AWS · Docker</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <a href="#about" className="absolute bottom-6 left-1/2 -translate-x-1/2 text-slate-400 transition hover:text-white" aria-label="Scroll to about">
+        <span className="grid h-10 w-6 justify-center rounded-full border border-white/25 pt-2">
+          <span className="h-2 w-1 animate-bounce rounded-full bg-white/70" />
+        </span>
+      </a>
+    </section>
+  );
+}
+
+function StackMarquee() {
+  const half = Math.ceil(coreStack.length / 2);
+  const rows = [coreStack.slice(0, half), coreStack.slice(half)];
+  return (
+    <div className="space-y-3 py-6">
+      {rows.map((row, r) => {
+        const items = [...row, ...row, ...row, ...row];
+        return (
+          <div key={r} className="marquee overflow-hidden">
+            <div className={`marquee-track gap-3 ${r === 1 ? 'reverse' : ''}`}>
+              {items.map((t, i) => (
+                <span key={i} className="glass whitespace-nowrap rounded-full px-5 py-2 text-sm font-medium text-slate-200">
+                  <span className="mr-2 inline-block h-1.5 w-1.5 rounded-full bg-gradient-to-r from-violet-400 to-pink-400 align-middle" />
+                  {t}
+                </span>
               ))}
             </div>
-
-            <div className="relative w-full sm:w-64">
-              <Search className="absolute left-3.5 top-3 w-4 h-4 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search skill..."
-                value={skillSearch}
-                onChange={(e) => setSkillSearch(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500"
-              />
-            </div>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 max-w-5xl mx-auto">
-            {filteredSkills.map((skill, idx) => (
-              <div key={idx} className="glass-card p-6 rounded-2xl border border-slate-800/80 shadow-lg glass-card-hover group">
-                <div className="flex justify-between items-start mb-3">
-                  <h4 className="font-bold text-white group-hover:text-teal-300 transition-colors text-base">{skill.name}</h4>
-                  <span className="px-2.5 py-1 rounded-md bg-teal-500/10 text-teal-400 font-mono text-[10px] font-semibold uppercase tracking-wider border border-teal-500/20">
-                    {skill.level}
-                  </span>
-                </div>
-                <p className="text-slate-400 text-xs leading-relaxed">{skill.desc}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* PROFESSIONAL EXPERIENCE SECTION */}
-        <section id="experience" className="py-20">
-          <div className="text-center max-w-3xl mx-auto mb-16">
-            <h2 className="text-xs font-mono uppercase tracking-widest text-teal-400 mb-3">Career Journey</h2>
-            <h3 className="text-3xl sm:text-4xl font-extrabold tracking-tight">Professional Experience</h3>
-          </div>
-
-          <div className="max-w-4xl mx-auto relative pl-6 sm:pl-8 border-l-2 border-teal-500/30 space-y-12">
-            
-            {/* SoftVolta Company */}
-            <div className="relative group">
-              <div className="absolute -left-[31px] sm:-left-[39px] top-1.5 w-4 h-4 rounded-full bg-teal-500 border-4 border-slate-950 shadow-md shadow-teal-500/50"></div>
-              
-              <div className="glass-card p-8 rounded-3xl border border-slate-800 shadow-2xl">
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
-                  <div>
-                    <h4 className="text-xl font-bold text-white">Senior Full Stack & .NET Developer</h4>
-                    <p className="text-teal-400 font-semibold text-sm">SoftVolta Company</p>
-                  </div>
-                  <span className="px-3.5 py-1.5 rounded-full bg-teal-500/10 border border-teal-500/30 text-teal-300 font-mono text-xs">
-                    Oct 2024 – Present
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  {[
-                    'Architected and developed scalable enterprise solutions using Node.js, Express.js, React.js, Next.js, ASP.NET Core, PostgreSQL, MySQL, SQL Server, and MongoDB, supporting multi-tenant workloads.',
-                    'Built and maintained secure Web APIs for user management, scheduling, automated background workflows, AI service integrations, and third-party systems.',
-                    'Designed and optimized SQL Server, PostgreSQL, and MySQL relational databases along with MongoDB schemas using Entity Framework Core and Mongoose ODM.',
-                    'Implemented real-time features, push notifications, and live dashboard updates using SignalR hubs, reducing manual refresh cycles.',
-                    'Delivered responsive UI development using Next.js (SSR) and Tailwind CSS with focus on WCAG accessibility standards and Core Web Vitals.',
-                    'Engineered AI-assisted features and vector query workflows to enhance application automation across scheduling and analytics modules.',
-                    'Mentored junior developers, conducted peer code reviews, enforced clean architecture standards, and deployed cloud environments on AWS (EC2, S3, RDS).'
-                  ].map((bullet, i) => (
-                    <div key={i} className="flex items-start gap-3">
-                      <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0 mt-1" />
-                      <span className="text-slate-300 text-xs sm:text-sm leading-relaxed">{bullet}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* CloudQuik Company */}
-            <div className="relative group">
-              <div className="absolute -left-[31px] sm:-left-[39px] top-1.5 w-4 h-4 rounded-full bg-teal-500 border-4 border-slate-950 shadow-md shadow-teal-500/50"></div>
-              
-              <div className="glass-card p-8 rounded-3xl border border-slate-800 shadow-2xl">
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
-                  <div>
-                    <h4 className="text-xl font-bold text-white">Full Stack Developer</h4>
-                    <p className="text-teal-400 font-semibold text-sm">CloudQuik Company</p>
-                  </div>
-                  <span className="px-3.5 py-1.5 rounded-full bg-teal-500/10 border border-teal-500/30 text-teal-300 font-mono text-xs">
-                    Oct 2022 – Sept 2024
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  {[
-                    'Developed scalable backend REST APIs using Node.js, Express.js, C#, ASP.NET Core, and Entity Framework Core, serving high-throughput business workflows.',
-                    'Built dynamic and responsive single-page front-end modules using React.js, Next.js, Bootstrap, HTML5, and Tailwind CSS.',
-                    'Managed SQL Server and MySQL database objects, writing stored procedures, view indexes, and automated data migration scripts.',
-                    'Implemented secure authentication and authorization using JWT tokens and Role-Based Access Control (RBAC) across user roles.',
-                    'Integrated third-party payment gateways, SMS notification services, and automated email reporting modules.'
-                  ].map((bullet, i) => (
-                    <div key={i} className="flex items-start gap-3">
-                      <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0 mt-1" />
-                      <span className="text-slate-300 text-xs sm:text-sm leading-relaxed">{bullet}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-          </div>
-        </section>
-
-        {/* FEATURED PROJECTS SECTION */}
-        <section id="projects" className="py-20">
-          <div className="text-center max-w-3xl mx-auto mb-12">
-            <h2 className="text-xs font-mono uppercase tracking-widest text-teal-400 mb-3">Portfolio Showcase</h2>
-            <h3 className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-4">Featured Enterprise Projects</h3>
-            <p className="text-slate-400 text-sm">Production-grade applications built with .NET Core, React.js, Next.js, and AWS.</p>
-          </div>
-
-          <div className="flex justify-center gap-3 mb-12">
-            {[
-              { id: 'all', label: 'All Projects' },
-              { id: 'dotnet', label: '.NET Core & Enterprise' },
-              { id: 'fullstack', label: 'Healthcare & Full-Stack' }
-            ].map(filter => (
-              <button
-                key={filter.id}
-                onClick={() => setActiveProjectFilter(filter.id)}
-                className={`px-5 py-2.5 rounded-xl text-xs font-semibold tracking-wide transition-all ${
-                  activeProjectFilter === filter.id
-                    ? 'bg-teal-500 text-slate-950 shadow-lg shadow-teal-500/20'
-                    : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800'
-                }`}
-              >
-                {filter.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 max-w-6xl mx-auto">
-            {filteredProjects.map((project) => (
-              <div key={project.id} className="glass-card rounded-3xl p-8 border border-slate-800 shadow-2xl flex flex-col justify-between group glass-card-hover">
-                <div>
-                  <div className="flex justify-between items-start gap-4 mb-4">
-                    <h4 className="text-xl font-bold text-white group-hover:text-teal-300 transition-colors">{project.title}</h4>
-                    <span className="px-3 py-1 rounded-full bg-teal-500/10 text-teal-400 font-mono text-[10px] uppercase font-bold border border-teal-500/20 shrink-0">
-                      {project.category}
-                    </span>
-                  </div>
-
-                  <p className="text-slate-300 text-sm mb-6 leading-relaxed">{project.summary}</p>
-
-                  <div className="flex flex-wrap gap-2 mb-6">
-                    {project.tech.map((t, i) => (
-                      <span key={i} className="px-3 py-1 rounded-lg bg-slate-900 border border-slate-800 text-teal-300 font-mono text-xs">
-                        {t}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="pt-6 border-t border-slate-800/80 flex items-center justify-between">
-                  <div className="text-xs text-slate-400 font-mono flex items-center gap-1.5 truncate max-w-[200px]">
-                    <Activity className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                    <span className="truncate">{project.impact}</span>
-                  </div>
-                  <button
-                    onClick={() => setSelectedProjectModal(project)}
-                    className="px-4 py-2 rounded-xl bg-teal-500/10 border border-teal-500/30 text-teal-300 hover:bg-teal-500/20 text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0"
-                  >
-                    <span>Architecture</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* PROJECT DETAILS MODAL */}
-        {selectedProjectModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-            <div className="glass-card rounded-3xl max-w-2xl w-full p-8 border border-slate-700 shadow-2xl relative max-h-[90vh] overflow-y-auto">
-              <button
-                onClick={() => setSelectedProjectModal(null)}
-                className="absolute top-6 right-6 p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              <h3 className="text-2xl font-bold text-white mb-2">{selectedProjectModal.title}</h3>
-              <p className="text-teal-400 text-xs font-mono mb-6">{selectedProjectModal.impact}</p>
-
-              <div className="space-y-6 text-slate-300 text-sm">
-                <div>
-                  <h4 className="text-white font-semibold mb-2">Project Overview</h4>
-                  <p className="text-slate-400 leading-relaxed">{selectedProjectModal.description}</p>
-                </div>
-
-                <div>
-                  <h4 className="text-white font-semibold mb-3">System Architecture & Engineering Highlights</h4>
-                  <div className="space-y-2">
-                    {selectedProjectModal.architecture.map((arch, i) => (
-                      <div key={i} className="flex items-start gap-3 bg-slate-900/60 p-3.5 rounded-xl border border-slate-800">
-                        <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0 mt-0.5" />
-                        <span className="text-xs text-slate-300">{arch}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <h4 className="text-white font-semibold mb-2">Technologies Used</h4>
-                  <div className="flex flex-wrap gap-2">
-                    {selectedProjectModal.tech.map((t, i) => (
-                      <span key={i} className="px-3 py-1 rounded-lg bg-teal-500/10 border border-teal-500/30 text-teal-300 font-mono text-xs">
-                        {t}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ARCHITECTURE SECTION */}
-        <section id="architecture" className="py-20">
-          <div className="text-center max-w-3xl mx-auto mb-16">
-            <h2 className="text-xs font-mono uppercase tracking-widest text-teal-400 mb-3">Engineering Principles</h2>
-            <h3 className="text-3xl sm:text-4xl font-extrabold tracking-tight">System Architecture & Standards</h3>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto">
-            {[
-              {
-                title: 'Clean Architecture',
-                desc: 'Strict separation of concerns across Domain, Application, Infrastructure, and Presentation layers ensuring testability.',
-                icon: Layers
-              },
-              {
-                title: 'High Concurrency & REST APIs',
-                desc: 'Designing stateless RESTful Web APIs with asynchronous programming, rate limiting, and robust JWT security protocols.',
-                icon: Server
-              },
-              {
-                title: 'Cloud Scalability & DevOps',
-                desc: 'Automating continuous integration and deployment with Docker containerization and AWS cloud infrastructure management.',
-                icon: Cloud
-              }
-            ].map((principle, idx) => {
-              const Icon = principle.icon;
-              return (
-                <div key={idx} className="glass-card p-8 rounded-3xl border border-slate-800 shadow-xl group glass-card-hover">
-                  <div className="w-12 h-12 rounded-2xl bg-teal-500/10 border border-teal-500/30 flex items-center justify-center text-teal-400 mb-6 group-hover:scale-110 transition-transform">
-                    <Icon className="w-6 h-6" />
-                  </div>
-                  <h4 className="text-lg font-bold text-white mb-3">{principle.title}</h4>
-                  <p className="text-slate-400 text-xs sm:text-sm leading-relaxed">{principle.desc}</p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* CODE SNIPPET SECTION */}
-        <section id="code" className="py-20">
-          <div className="text-center max-w-3xl mx-auto mb-12">
-            <h2 className="text-xs font-mono uppercase tracking-widest text-teal-400 mb-3">Code Showcase</h2>
-            <h3 className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-4">Sample Engineering Snippets</h3>
-            <p className="text-slate-400 text-sm">Clean C# ASP.NET Core repository pattern & TypeScript React custom hook.</p>
-          </div>
-
-          <div className="max-w-4xl mx-auto glass-card rounded-3xl border border-slate-800 shadow-2xl overflow-hidden">
-            <div className="bg-slate-900/90 px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setActiveCodeTab('dotnet')}
-                  className={`px-4 py-2 rounded-xl text-xs font-mono font-semibold transition-all ${
-                    activeCodeTab === 'dotnet' ? 'bg-teal-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  UserRepository.cs (.NET Core)
-                </button>
-                <button
-                  onClick={() => setActiveCodeTab('react')}
-                  className={`px-4 py-2 rounded-xl text-xs font-mono font-semibold transition-all ${
-                    activeCodeTab === 'react' ? 'bg-teal-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  useApiFetch.ts (React Hook)
-                </button>
-              </div>
-              <div className="flex gap-2">
-                <div className="w-3 h-3 rounded-full bg-red-500/80"></div>
-                <div className="w-3 h-3 rounded-full bg-yellow-500/80"></div>
-                <div className="w-3 h-3 rounded-full bg-green-500/80"></div>
-              </div>
-            </div>
-
-            <div className="p-6 bg-slate-950/90 font-mono text-xs sm:text-sm overflow-x-auto text-slate-300">
-              {activeCodeTab === 'dotnet' ? (
-                <pre className="text-teal-300 leading-relaxed">
-                  {`using Microsoft.EntityFrameworkCore;
-using Enterprise.Core.Entities;
-using Enterprise.Core.Interfaces;
-
-namespace Enterprise.Infrastructure.Repositories
-{
-    public class UserRepository : IUserRepository
-    {
-        private readonly EnterpriseDbContext _context;
-
-        public UserRepository(EnterpriseDbContext context)
-        {
-            _context = context;
-        }
-
-        public async Task<UserResponseDto> GetByIdAsync(Guid id)
-        {
-            var user = await _context.Users
-                .AsNoTracking()
-                .Include(u => u.Role)
-                .FirstOrDefaultAsync(u => u.Id == id);
-
-            if (user == null) throw new KeyNotFoundException($"User {id} not found.");
-            
-            return user.MapToDto();
-        }
-    }
-}`}
-                </pre>
-              ) : (
-                <pre className="text-indigo-300 leading-relaxed">
-                  {`import { useState, useEffect } from 'react';
-
-export function useApiFetch<T>(endpoint: string) {
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const response = await fetch(\`/api/v1/\${endpoint}\`);
-        if (!response.ok) throw new Error('API Request Failed');
-        const json = await response.json();
-        setData(json);
-      } catch (err: any) {
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
-  }, [endpoint]);
-
-  return { data, loading, error };
-}`}
-                </pre>
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* CONTACT SECTION */}
-        <section id="contact" className="py-20">
-          <div className="text-center max-w-3xl mx-auto mb-16">
-            <h2 className="text-xs font-mono uppercase tracking-widest text-teal-400 mb-3">Get In Touch</h2>
-            <h3 className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-4">Let's Build Something Exceptional</h3>
-            <p className="text-slate-400 text-sm">Open for senior engineering roles, architectural consulting, and high-impact contracts.</p>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 max-w-5xl mx-auto">
-            <div className="space-y-6">
-              {[
-                { title: 'Email Address', val: 'marishakhan08@gmail.com', type: 'email', icon: Mail },
-                { title: 'Phone / WhatsApp', val: '+92 332 8339093', type: 'phone', icon: Phone },
-                { title: 'Location', val: 'Islamabad, Pakistan', type: 'location', icon: MapPin }
-              ].map((item, idx) => {
-                const Icon = item.icon;
-                return (
-                  <div key={idx} className="glass-card p-6 rounded-2xl border border-slate-800 shadow-xl flex items-center justify-between">
-                    <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-xl bg-teal-500/10 border border-teal-500/30 flex items-center justify-center text-teal-400">
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="text-xs text-slate-400 font-mono mb-1">{item.title}</div>
-                        <div className="text-white font-bold text-sm sm:text-base">{item.val}</div>
-                      </div>
-                    </div>
-                    {item.type !== 'location' && (
-                      <button
-                        onClick={() => copyToClipboard(item.val, item.type)}
-                        className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-2 text-xs font-mono"
-                      >
-                        {copiedContact === item.type ? <Check className="w-4 h-4 text-green-400" /> : <Copy className="w-4 h-4" />}
-                        <span className="hidden sm:inline">{copiedContact === item.type ? 'Copied' : 'Copy'}</span>
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="glass-card p-8 rounded-3xl border border-slate-800 shadow-2xl">
-              <form onSubmit={(e) => { e.preventDefault(); alert('Thank you! Your message has been sent successfully.'); }} className="space-y-5">
-                <div>
-                  <label className="block text-xs font-mono text-slate-400 mb-2">Your Full Name</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Alex Morgan"
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-teal-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-mono text-slate-400 mb-2">Email Address</label>
-                  <input
-                    type="email"
-                    required
-                    placeholder="e.g. alex.morgan@techcorp.com"
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-teal-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-mono text-slate-400 mb-2">Message or Project Inquiry</label>
-                  <textarea
-                    rows={4}
-                    required
-                    placeholder="Describe your enterprise software or .NET / React requirements..."
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-teal-500 resize-none"
-                  ></textarea>
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-4 rounded-xl bg-gradient-to-r from-teal-500 to-indigo-600 text-white font-bold text-sm tracking-wide shadow-xl shadow-teal-500/25 hover:scale-[1.02] transition-transform flex items-center justify-center gap-2"
-                >
-                  <Mail className="w-4 h-4" />
-                  <span>Send Message</span>
-                </button>
-              </form>
-            </div>
-          </div>
-        </section>
-
-      </main>
-
-      {/* Footer */}
-      <footer className="border-t border-slate-800/80 bg-slate-950 py-12 px-4 sm:px-8 text-center">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-teal-500 flex items-center justify-center font-bold text-slate-950 text-sm">
-              SB
-            </div>
-            <span className="font-bold text-white text-sm">Shahzadee Bano</span>
-          </div>
-          <p className="text-xs text-slate-500 font-mono">
-            &copy; {new Date().getFullYear()} Shahzadee Bano. All rights reserved. Built with React & Tailwind CSS.
-          </p>
-        </div>
-      </footer>
+        );
+      })}
     </div>
+  );
+}
+
+function About() {
+  const facts = [
+    { k: 'Years building', v: <CountUp to={4} suffix="+" /> },
+    { k: 'Companies', v: <CountUp to={2} /> },
+    { k: 'Featured projects', v: <CountUp to={3} /> },
+    { k: 'Based in', v: 'Islamabad' },
+  ];
+  return (
+    <section id="about" className="py-24">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+        <SectionHeading eyebrow="About me" title={<>A little about <span className="text-liquid">who I am</span></>}>
+          The short version: I like turning messy business workflows into clean, reliable web apps.
+        </SectionHeading>
+
+        <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+          <div className="reveal">
+            <div className="glass glass-shine h-full rounded-[2rem] p-7 sm:p-10">
+              <Quote className="h-8 w-8 text-pink-300/70" />
+              <h3 className="mt-4 text-xl font-bold text-white">Professional Summary</h3>
+              <div className="stagger mt-4 space-y-4 text-[15px] leading-relaxed text-slate-300">
+                {summary.map((p, i) => <p key={i} style={{ '--i': i }}>{p}</p>)}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-6">
+            <div className="stagger grid grid-cols-2 gap-4">
+              {facts.map((f, i) => (
+                <div key={f.k} style={{ '--i': i }}>
+                  <div className="tilt glass glass-shine h-full rounded-3xl p-5">
+                    <p className="text-liquid text-3xl font-extrabold">{f.v}</p>
+                    <p className="mt-1 text-xs uppercase tracking-widest text-slate-400">{f.k}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="reveal flex-1" style={{ transitionDelay: '200ms' }}>
+              <div className="glass glass-shine h-full rounded-3xl p-6">
+                <p className="text-sm font-semibold text-white">How I like to work</p>
+                <p className="mt-2 text-sm leading-relaxed text-slate-300">
+                  Clean, reusable code. Close collaboration with QA, DevOps and business teams.
+                  Performance and security treated as features — not afterthoughts.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="stagger mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          {values.map((v, i) => {
+            const Icon = ICONS[v.icon];
+            return (
+              <div key={v.title} style={{ '--i': i }}>
+                <div className="tilt glass glass-shine glass-lift group h-full rounded-3xl p-6">
+                  <span className="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-violet-500/40 to-pink-500/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] transition-transform duration-500 group-hover:-rotate-6 group-hover:scale-110">
+                    <Icon className="h-5 w-5 text-white" />
+                  </span>
+                  <h4 className="mt-4 font-bold text-white">{v.title}</h4>
+                  <p className="mt-2 text-sm leading-relaxed text-slate-300">{v.text}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Experience() {
+  const [openIdx, setOpenIdx] = useState(0);
+  const lineRef = useRef(null);
+
+  // the gradient line fills up as you scroll through the timeline
+  useEffect(() => {
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const el = lineRef.current;
+      if (!el) return;
+      const r = el.parentElement.getBoundingClientRect();
+      const p = Math.min(Math.max((window.innerHeight * 0.65 - r.top) / r.height, 0), 1);
+      el.style.setProperty('--p', p.toFixed(3));
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(update); };
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  return (
+    <section id="experience" className="py-24">
+      <div className="mx-auto max-w-5xl px-4 sm:px-6">
+        <SectionHeading eyebrow="Work experience" title={<>Where I&apos;ve <span className="text-liquid">made an impact</span></>}>
+          Two teams, one focus: shipping full-stack features that are scalable and easy to maintain.
+        </SectionHeading>
+
+        <div className="relative pl-8 sm:pl-12">
+          <div className="absolute left-3 top-2 bottom-2 w-px bg-white/10 sm:left-5" />
+          <div ref={lineRef} className="timeline-line timeline-fill absolute left-3 top-2 bottom-2 w-[2px] rounded-full sm:left-5" />
+          {experience.map((job, idx) => {
+            const expanded = openIdx === idx;
+            return (
+              <article key={job.company} className="reveal relative mb-8 last:mb-0">
+                <span className="absolute -left-[26px] top-8 grid h-5 w-5 place-items-center rounded-full border border-white/30 bg-[color:var(--bg)] sm:-left-[34px]">
+                  <span className={`h-2.5 w-2.5 rounded-full ${job.current ? 'pulse-dot bg-emerald-400' : 'bg-violet-400'}`} />
+                </span>
+
+                <div className="glass glass-shine rounded-[2rem] p-6 sm:p-8">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h3 className="text-xl font-bold text-white sm:text-2xl">{job.role}</h3>
+                      <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-300">
+                        <span className="flex items-center gap-1.5 font-semibold text-pink-200"><Briefcase className="h-4 w-4" />{job.company}</span>
+                        <span className="flex items-center gap-1.5"><MapPin className="h-4 w-4" />{job.location}</span>
+                      </p>
+                    </div>
+                    <span className="pill">{job.current && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}{job.period}</span>
+                  </div>
+
+                  {/* smooth height animation via grid rows */}
+                  <ul className="mt-6 space-y-3">
+                    {job.points.slice(0, 4).map((p) => <Bullet key={p}>{p}</Bullet>)}
+                  </ul>
+                  {job.points.length > 4 && (
+                    <>
+                      <div className="grid transition-[grid-template-rows,opacity] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]" style={{ gridTemplateRows: expanded ? '1fr' : '0fr', opacity: expanded ? 1 : 0 }}>
+                        <ul className="space-y-3 overflow-hidden">
+                          <li className="h-0" aria-hidden="true" />
+                          {job.points.slice(4).map((p) => <Bullet key={p}>{p}</Bullet>)}
+                        </ul>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setOpenIdx(expanded ? -1 : idx)}
+                        className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-cyan-200 transition hover:text-white"
+                        aria-expanded={expanded}
+                      >
+                        {expanded ? 'Show less' : `Show all ${job.points.length} responsibilities`}
+                        <ChevronDown className={`h-4 w-4 transition-transform duration-500 ${expanded ? 'rotate-180' : ''}`} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Bullet({ children }) {
+  return (
+    <li className="flex gap-3 text-[15px] leading-relaxed text-slate-300">
+      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-gradient-to-r from-violet-400 to-pink-400" />
+      {children}
+    </li>
+  );
+}
+
+function Skills() {
+  const [active, setActive] = useState('all');
+  const groups = active === 'all' ? skillGroups : skillGroups.filter((g) => g.title === active);
+  return (
+    <section id="skills" className="py-24">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+        <SectionHeading eyebrow="Technical skills" title={<>The <span className="text-liquid">toolkit</span> I reach for</>}>
+          Every skill here comes straight from day-to-day work on real projects.
+        </SectionHeading>
+
+        <div className="reveal mb-10 flex flex-wrap justify-center gap-2">
+          {['all', ...skillGroups.map((g) => g.title)].map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setActive(t)}
+              className={`rounded-full px-4 py-2 text-sm font-medium transition-all duration-500 ${active === t ? 'btn-liquid !px-4 !py-2' : 'glass text-slate-300 hover:-translate-y-0.5 hover:text-white'}`}
+            >
+              <span className="relative z-[2]">{t === 'all' ? 'All' : t}</span>
+            </button>
+          ))}
+        </div>
+
+        <div key={active} className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {groups.map((g, i) => {
+            const Icon = ICONS[g.icon];
+            return (
+              <div key={g.title} className="swap-in" style={{ '--i': i }}>
+                <div className="tilt glass glass-shine glass-lift group h-full rounded-[1.75rem] p-6">
+                  <div className="flex items-center gap-3">
+                    <span className="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-cyan-400/30 to-violet-500/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] transition-transform duration-500 group-hover:-rotate-6 group-hover:scale-110">
+                      <Icon className="h-5 w-5 text-white" />
+                    </span>
+                    <h3 className="font-bold text-white">{g.title}</h3>
+                  </div>
+                  <ul className="mt-5 space-y-2.5">
+                    {g.items.map((s) => (
+                      <li key={s} className="flex gap-2.5 text-sm leading-relaxed text-slate-300">
+                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+                        {s}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Projects() {
+  const [open, setOpen] = useState(null);
+  return (
+    <section id="projects" className="py-24">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+        <SectionHeading eyebrow="Recent projects" title={<>Things I&apos;ve <span className="text-liquid">built</span></>}>
+          Enterprise and healthcare platforms where reliability, security and clear dashboards really matter.
+        </SectionHeading>
+
+        <div className="stagger grid gap-6 lg:grid-cols-3">
+          {projects.map((p, i) => {
+            const Icon = ICONS[p.icon];
+            return (
+              <div key={p.title} style={{ '--i': i }}>
+                <article className="tilt glass glass-shine glass-lift group flex h-full flex-col rounded-[2rem] p-7">
+                  <div className="flex items-start justify-between">
+                    <span className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-violet-500/50 via-pink-500/40 to-cyan-400/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)] transition-transform duration-500 group-hover:-rotate-6 group-hover:scale-110">
+                      <Icon className="h-6 w-6 text-white" />
+                    </span>
+                    <span className="font-mono text-sm text-slate-500">0{i + 1}</span>
+                  </div>
+                  <h3 className="mt-6 text-xl font-bold leading-snug text-white">{p.title}</h3>
+                  <p className="mt-1 text-sm font-medium text-pink-200">{p.stack}</p>
+                  <p className="mt-4 text-sm leading-relaxed text-slate-300">{p.points[0]}</p>
+
+                  <div className="mt-5 flex flex-wrap gap-2">
+                    {p.tags.map((t) => <span key={t} className="pill">{t}</span>)}
+                  </div>
+
+                  <button type="button" onClick={() => setOpen(p)} className="mt-auto pt-6 text-left">
+                    <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-cyan-200 transition group-hover:text-white">
+                      Read the full story
+                      <ArrowUpRight className="h-4 w-4 transition-transform duration-500 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                    </span>
+                  </button>
+                </article>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {open && <ProjectModal project={open} onClose={() => setOpen(null)} />}
+    </section>
+  );
+}
+
+function ProjectModal({ project, onClose }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', onKey);
+    lenis?.stop();
+    document.body.style.overflow = 'hidden';
+    ref.current?.focus();
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = '';
+      lenis?.start();
+    };
+  }, [onClose]);
+  const Icon = ICONS[project.icon];
+  return (
+    <div className="modal-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-md" onClick={onClose}>
+      <div
+        ref={ref}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={project.title}
+        data-lenis-prevent
+        onClick={(e) => e.stopPropagation()}
+        className="modal-panel glass max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-[2rem] !bg-[rgba(18,14,40,0.75)] p-7 outline-none sm:p-9"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-violet-500/50 to-pink-500/40">
+            <Icon className="h-6 w-6 text-white" />
+          </span>
+          <button type="button" onClick={onClose} className="rounded-full p-2 text-slate-300 transition duration-300 hover:rotate-90 hover:bg-white/10 hover:text-white" aria-label="Close">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <h3 className="mt-5 text-2xl font-extrabold text-white">{project.title}</h3>
+        <p className="mt-1 text-sm font-medium text-pink-200">{project.stack}</p>
+        <ul className="mt-6 space-y-3">
+          {project.points.map((pt, i) => (
+            <li key={pt} style={{ '--i': i + 3 }} className="swap-in flex gap-3 text-[15px] leading-relaxed text-slate-200">
+              <Check className="mt-1 h-4 w-4 shrink-0 text-emerald-300" />
+              {pt}
+            </li>
+          ))}
+        </ul>
+        <div className="mt-6 flex flex-wrap gap-2">
+          {project.tags.map((t) => <span key={t} className="pill">{t}</span>)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Education() {
+  return (
+    <section id="education" className="py-24">
+      <div className="mx-auto max-w-4xl px-4 sm:px-6">
+        <SectionHeading eyebrow="Education" title={<>Where it <span className="text-liquid">all started</span></>} />
+        <div className="reveal">
+          <div className="tilt glass glass-shine relative overflow-hidden rounded-[2rem] p-8 sm:p-10">
+            <div className="pointer-events-none absolute -right-16 -top-16 w-48 opacity-40"><div className="orb w-full" /></div>
+            <div className="relative flex flex-col gap-6 sm:flex-row sm:items-center">
+              <span className="grid h-16 w-16 shrink-0 place-items-center rounded-3xl bg-gradient-to-br from-cyan-400/40 to-violet-500/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
+                <GraduationCap className="h-8 w-8 text-white" />
+              </span>
+              <div className="flex-1">
+                <h3 className="text-2xl font-bold text-white">{education.degree}</h3>
+                <p className="mt-1 text-slate-300">{education.school}, {education.location}</p>
+              </div>
+              <span className="pill self-start text-sm sm:self-center">Graduated: {education.year}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Contact() {
+  const rows = [
+    { icon: Mail, label: 'Email', value: profile.email, href: `mailto:${profile.email}` },
+    { icon: Phone, label: 'Phone', value: profile.phone, href: profile.phoneHref },
+    { icon: MapPin, label: 'Location', value: profile.location },
+  ];
+  return (
+    <section id="contact" className="py-24">
+      <div className="mx-auto max-w-5xl px-4 sm:px-6">
+        <div className="reveal glass relative overflow-hidden rounded-[2.5rem] p-8 sm:p-14">
+          <div className="blob blob-1 !absolute !-left-40 !-top-40 !h-80 !w-80 !opacity-40" />
+          <div className="blob blob-2 !absolute !-bottom-40 !-right-40 !top-auto !h-80 !w-80 !opacity-40" />
+
+          <div className="relative grid gap-10 lg:grid-cols-[1.1fr_1fr] lg:items-center">
+            <div>
+              <span className="eyebrow"><Sparkles className="h-3.5 w-3.5" />Contact</span>
+              <h2 className="mt-4 text-3xl font-extrabold leading-tight text-white sm:text-5xl">
+                <span className="line-mask"><span>Have a project in mind?</span></span>
+                <span className="line-mask" style={{ '--i': 1 }}><span className="text-liquid">Let&apos;s build it.</span></span>
+              </h2>
+              <p className="mt-4 max-w-md text-[color:var(--muted)]">
+                Whether it&apos;s a new full-stack product, an API that needs to scale, or a team that
+                needs another MERN developer — I&apos;d love to hear from you.
+              </p>
+              <div className="mt-8 flex flex-wrap gap-3">
+                <LiquidButton href={`mailto:${profile.email}`}><Mail className="h-4 w-4" />Send an email</LiquidButton>
+                <LiquidButton href={profile.whatsappHref} target="_blank" rel="noreferrer" variant="glass"><MessageCircle className="h-4 w-4" />WhatsApp</LiquidButton>
+              </div>
+            </div>
+
+            <div className="stagger space-y-3">
+              {rows.map(({ icon: Icon, label, value, href }, i) => (
+                <div key={label} style={{ '--i': i }} className="glass glass-shine group flex items-center gap-4 rounded-2xl p-4">
+                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/10 transition-transform duration-500 group-hover:scale-110"><Icon className="h-5 w-5 text-pink-200" /></span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] uppercase tracking-widest text-slate-400">{label}</p>
+                    {href
+                      ? <a href={href} className="block truncate font-semibold text-white transition hover:text-pink-200">{value}</a>
+                      : <p className="truncate font-semibold text-white">{value}</p>}
+                  </div>
+                  {href && <CopyButton value={value} label={label} />}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Footer() {
+  return (
+    <footer className="px-4 pb-10 pt-4">
+      <div className="glass mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 rounded-3xl px-6 py-5 text-sm text-slate-400 sm:flex-row">
+        <p className="flex items-center gap-2"><Code className="h-4 w-4 text-pink-300" />© {new Date().getFullYear()} {profile.name} · {profile.title}</p>
+        <a href="#home" className="inline-flex items-center gap-1.5 transition hover:text-white">Back to top <ArrowUp className="h-4 w-4" /></a>
+      </div>
+    </footer>
+  );
+}
+
+function BackToTop() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setShow(window.scrollY > 700);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+  return (
+    <a
+      href="#home"
+      data-magnetic
+      aria-label="Back to top"
+      className={`glass fixed bottom-6 right-6 z-40 grid h-12 w-12 place-items-center rounded-full text-white transition-all duration-700 ${show ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`}
+    >
+      <ArrowUp className="h-5 w-5" />
+    </a>
+  );
+}
+
+export default function App() {
+  const [ready, setReady] = useState(reducedMotion());
+  useEffect(() => {
+    if (ready) return undefined;
+    const t = setTimeout(() => setReady(true), 1350);
+    return () => clearTimeout(t);
+  }, [ready]);
+
+  useSmoothScroll();
+  useReveal(ready);
+  usePointerFX();
+
+  return (
+    <>
+      <Preloader done={ready} />
+      <ScrollProgress />
+      <LiquidCursor />
+
+      <div className="aurora" aria-hidden="true">
+        <div className="blob blob-1" />
+        <div className="blob blob-2" />
+        <div className="blob blob-3" />
+      </div>
+      <div className="grain" aria-hidden="true" />
+
+      <Navbar />
+      <main>
+        <Hero ready={ready} />
+        <StackMarquee />
+        <About />
+        <Wave />
+        <Experience />
+        <Skills />
+        <Wave flip />
+        <Projects />
+        <Education />
+        <Contact />
+      </main>
+      <Footer />
+      <BackToTop />
+    </>
   );
 }
